@@ -58,6 +58,7 @@ from options_plan import (
     premium_levels,
 )
 from remote_sync import sync_from_github
+from research_ui import render_research_tab, render_stock_tab
 from scanner import filter_results, scan_universe
 
 ROOT_DIR = Path(__file__).resolve().parent
@@ -411,14 +412,11 @@ _ROADMAP_SHIPPED = [
     "📈 Gap-up / gap-down scanner",
     "F&O options plan — CE/PE, strike, expiry, entry/TP/SL",
     "NIFTY 250 universe",
-]
-
-_ROADMAP_UPCOMING = [
     "Opening-range breakout (ORB) scanner",
-    "Volume-surge & delivery scanner",
-    "Relative strength vs NIFTY (sector rotation)",
+    "Volume-surge & NSE delivery scanner",
+    "Relative strength vs NIFTY & industry rotation",
     "EMA crossover / RSI momentum scanner",
-    "Per-stock detail view & signal history",
+    "Per-stock charts & recorded signal history",
 ]
 
 
@@ -426,8 +424,6 @@ def _render_sidebar_roadmap() -> None:
     st.divider()
     st.markdown("#### 🚀 Scanner roadmap")
     st.markdown("\n".join(f"- ✅ {item}" for item in _ROADMAP_SHIPPED))
-    st.markdown("**Upcoming**")
-    st.markdown("\n".join(f"- 🔜 {item}" for item in _ROADMAP_UPCOMING))
     st.caption(
         "Suggest a scanner — [open an issue](https://github.com/anilkumarkmys/breakoutscanner/issues)."
     )
@@ -2476,8 +2472,8 @@ with st.sidebar:
 
     _render_sidebar_roadmap()
 
-tab_breakout, tab_cpr, tab_gaps, tab_fno, tab_watchlist, tab_review = st.tabs(
-    ["Breakout Scanner", "CPR Scanner", "📈 Gaps", "🎯 F&O Plan", "⭐ Watchlist", "📅 Daily Review"]
+tab_breakout, tab_cpr, tab_gaps, tab_scanners, tab_fno, tab_watchlist, tab_review, tab_stock = st.tabs(
+    ["Breakout Scanner", "CPR Scanner", "📈 Gaps", "🔎 Scanners", "🎯 F&O Plan", "⭐ Watchlist", "📅 Daily Review", "Stock Details"]
 )
 
 with tab_breakout:
@@ -2499,6 +2495,10 @@ with tab_cpr:
 with tab_gaps:
     render_gap_tab(scan_symbols, universe_choice)
 
+with tab_scanners:
+    _tab_refresh_status()
+    render_research_tab(scan_symbols, universe_choice)
+
 with tab_fno:
     render_fno_tab()
 
@@ -2507,6 +2507,10 @@ with tab_watchlist:
 
 with tab_review:
     render_daily_review_tab()
+
+with tab_stock:
+    _tab_refresh_status()
+    render_stock_tab(scan_symbols)
 
 _render_disclaimer_footer()
 
