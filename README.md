@@ -169,6 +169,16 @@ does not support a client idempotency key.
 Alerts follow the scheduled scanner cadence. Manual website scans currently do not send alerts.
 Saved Messages requires Telegram user-account access. This integration uses a private bot chat.
 
+During eligible market-hours runs, Telegram also receives **today's automatic Top 5 watchlist**
+and a **Daily Review** summary. The Top 5 uses the same daily history and ranking helper as the
+website's Watchlist tab, with one best signal per stock. It includes all qualifying equities and
+labels F&O contracts where available. Manually starred picks are excluded from this notification.
+Daily Review reports deduplicated bullish/bearish and timeframe categories, leaders, grades,
+52-week-high and strict counts, and Virgin/Narrow CPR counts. Movement audits remain available in the app.
+Each summary is sent again only when its content changes that IST day. Summaries can still be sent
+when there are no new F&O breakout signals. Each successful message is checkpointed independently,
+so a later message failure preserves the earlier delivery receipts.
+
 | Setting | Default | Description |
 |---------|---------|-------------|
 | Lookback (N) | 20 bars | Donchian window |

@@ -37,7 +37,7 @@ jobs:
         id: scan
         run: python run_ci_scan.py --max "${{ github.event.inputs.max_symbols || '500' }}"
 
-      - name: Notify private Telegram chat of new F&O signals
+      - name: Send F&O signals, automatic Top 5 and Daily Review to Telegram
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}

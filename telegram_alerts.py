@@ -7,6 +7,7 @@ import hashlib
 import hmac
 import json
 import os
+import time as time_module
 from datetime import datetime, time, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -15,11 +16,11 @@ import pandas as pd
 import requests
 from curl_cffi import requests as nse_requests
 
-from config import DATA_DIR
+from config import DATA_DIR, TIMEFRAME_ORDER
 from fno_loader import fno_symbol_set
 from options_plan import OptionPlan, build_plan, fetch_option_chain
-from results_store import load_scan_results
-from signal_rating import signal_grade, signal_score
+from results_store import load_history, load_scan_results
+from signal_rating import automatic_top_five, review_breakouts, signal_grade, signal_score
 
 IST = ZoneInfo("Asia/Kolkata")
 STATE_PATH = DATA_DIR / "telegram_alert_state.json"
@@ -165,6 +166,84 @@ def digest(
     return "\n".join(lines)
 
 
+def watchlist_digest(
+    top: pd.DataFrame, now: datetime, eligible: frozenset[str],
+    plans: dict[str, tuple[OptionPlan, str]],
+) -> str:
+    lines = ["TAG · Today's automatic Top 5 watchlist", now.strftime("%d %b %Y · %I:%M %p IST")]
+    for rank, (_, row) in enumerate(top.iterrows(), 1):
+        lines.append(
+            f"\n{rank}. {row.symbol} · Grade {signal_grade(row)} · {str(row.direction).upper()} · {row.timeframe}\n"
+            f"Stock entry ₹{float(row.close):,.2f} · Bar {row.bar_time}\n"
+            f"Break {float(row.breakout_pct):+.2f}% · Volume {float(row.volume_ratio):.2f}x"
+        )
+        if row.symbol in eligible:
+            plan, timestamp = plans[str(row.symbol)]
+            label = "Option" if plan.live else "ATM strike estimate"
+            lines.append(f"{label} {plan.strike:g} {plan.opt_type} · Expiry {plan.expiry}")
+            if plan.live and plan.option_ltp and plan.option_ltp > 0:
+                lines.append(f"Option LTP ₹{plan.option_ltp:,.2f} · NSE as of {timestamp} IST")
+        else:
+            lines.append("Equity watchlist pick")
+    lines.append("\nRanked by |break %| × volume ratio, one signal per stock.\nhttps://tag-breakoutscanner.streamlit.app/")
+    return "\n".join(lines)
+
+
+def daily_review_digest(history: pd.DataFrame, cpr: pd.DataFrame, now: datetime) -> str:
+    lines = ["TAG · Daily Review", now.strftime("%d %b %Y · %I:%M %p IST")]
+    data = review_breakouts(history)
+    if not data.empty:
+        bullish = int((data.direction == "bullish").sum())
+        bearish = int((data.direction == "bearish").sum())
+        lines.append(f"\nRecorded breakout signals {len(data)} · Stocks {data.symbol.nunique()}\nBullish {bullish} · Bearish {bearish}")
+        grades = data.apply(signal_grade, axis=1).value_counts()
+        lines.append("Grades " + " · ".join(f"{grade} {int(grades.get(grade, 0))}" for grade in ("A+", "A", "B", "C")))
+        for timeframe in TIMEFRAME_ORDER:
+            for direction in ("bullish", "bearish"):
+                group = data.loc[(data.timeframe == timeframe) & (data.direction == direction)]
+                if not group.empty:
+                    leader = group.sort_values(["_score", "symbol"], ascending=[False, True]).iloc[0]
+                    lines.append(f"{timeframe} {direction}: {len(group)} · leader {leader.symbol} ({signal_grade(leader)})")
+        for column, label in (("is_52w_high", "52-week-high breaks"), ("mode", "Strict-mode signals")):
+            if column in data:
+                flags = data[column].astype(str).str.lower()
+                count = int(flags.eq("strict").sum()) if column == "mode" else int(flags.isin(["true", "1", "yes", "t"]).sum())
+                lines.append(f"{label} {count}")
+    else:
+        lines.append("\nNo breakout signals recorded today.")
+    if not cpr.empty:
+        cpr = cpr.copy()
+        if "scanned_at" in cpr:
+            keys = [key for key in ("symbol", "session_date") if key in cpr]
+            cpr = cpr.sort_values("scanned_at").drop_duplicates(keys, keep="last")
+        lines.append(f"\nCPR stocks {cpr.symbol.nunique()}")
+        for column, label in (("is_virgin", "Virgin"), ("is_narrow", "Narrow")):
+            if column in cpr:
+                count = int(cpr[column].astype(str).str.lower().isin(["true", "1", "yes", "t"]).sum())
+                lines.append(f"{label} CPR {count}")
+        if "type" in cpr:
+            for kind in ("V+W", "V+N"):
+                lines.append(f"{kind} CPR {int(cpr.type.eq(kind).sum())}")
+    lines.append("\nSignals are deduplicated by stock, timeframe, direction and bar date.\nOpen Daily Review for historical movement audits.\nhttps://tag-breakoutscanner.streamlit.app/")
+    return "\n".join(lines)
+
+
+def _today_history(kind: str, now: datetime) -> pd.DataFrame:
+    history = load_history(kind, now.date())
+    if history is None or history.empty:
+        return pd.DataFrame()
+    if "scanned_at" in history:
+        stamps = pd.to_datetime(history.scanned_at, errors="coerce", utc=True).dt.tz_convert(IST)
+        history = history.loc[stamps.dt.date == now.date()]
+    return history
+
+
+def _summary_key(kind: str, message: str, day: str, token: str, chat: str) -> str:
+    # The second line is the as-of clock, which does not constitute changed content.
+    content = "\n".join(message.splitlines()[2:])
+    return _key(f"{kind}|{day}|{content}", token, chat)
+
+
 def notify() -> int:
     token = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
     chat = os.environ.get("TELEGRAM_CHAT_ID", "").strip()
@@ -185,42 +264,62 @@ def notify() -> int:
     if age < pd.Timedelta(0) or age > pd.Timedelta(minutes=90):
         print("Scan timestamp is stale or in the future. No alert sent.")
         return 0
-    if frame is None or frame.empty:
-        print("No breakout signals in this scan.")
-        return 0
+    if frame is None:
+        frame = pd.DataFrame()
     state = _read_json(STATE_PATH)
     if not isinstance(state.get("sent", {}), dict):
         raise ValueError("Invalid notification ledger")
     cutoff = (now - timedelta(days=180)).isoformat()
     sent = {key: value for key, value in state.get("sent", {}).items() if value >= cutoff}
-    selected, keys = pick_new_signals(frame, fno_symbol_set(), sent, token, chat, now)
-    if selected.empty:
-        print("No new eligible F&O signals. No alert sent.")
+    eligible = fno_symbol_set()
+    selected, keys = pick_new_signals(frame, eligible, sent, token, chat, now)
+    messages = []
+    if not selected.empty:
+        plans = option_plans(selected)
+        messages.append(("new F&O signals", digest(selected, stamp.tz_convert(IST).to_pydatetime(), plans), keys))
+
+    history = _today_history("breakout", now)
+    top = automatic_top_five(history)
+    if not top.empty:
+        # Determine whether the list changed before doing expensive quote fetches.
+        identity = top.drop(columns=["scanned_at", "_score"], errors="ignore").to_json(orient="records", date_format="iso")
+        watch_key = _key(f"watchlist|{now.date().isoformat()}|{identity}", token, chat)
+        if watch_key not in sent:
+            plans = option_plans(top.loc[top.symbol.isin(eligible)])
+            messages.append(("automatic Top 5", watchlist_digest(top, now, eligible, plans), [watch_key]))
+    cpr = _today_history("cpr", now)
+    if not history.empty or not cpr.empty:
+        review = daily_review_digest(history, cpr, now)
+        review_key = _summary_key("review", review, now.date().isoformat(), token, chat)
+        if review_key not in sent:
+            messages.append(("Daily Review", review, [review_key]))
+
+    if not messages:
+        print("No new F&O signals or changed daily summaries. No alert sent.")
         return 0
-    plans = option_plans(selected)
-    message = digest(selected, stamp.tz_convert(IST).to_pydatetime(), plans)
-    # Recheck after slow chain/universe fetches so a delayed job cannot post after close.
-    allowed, reason = regular_market_session(datetime.now(IST))
-    if not allowed:
-        print(reason)
-        return 0
-    try:
-        response = requests.post(
-            f"https://api.telegram.org/bot{token}/sendMessage",
-            json={"chat_id": chat, "text": message,
-                  "link_preview_options": {"is_disabled": True}},
-            timeout=20,
-        )
-        if response.status_code != 200 or response.json().get("ok") is not True:
-            print(f"Telegram rejected the alert (HTTP {response.status_code}). Check the bot and chat setup.")
+    for index, (label, message, message_keys) in enumerate(messages):
+        if index:
+            time_module.sleep(1.05)
+        # Recheck before every message, including after slow chain fetches and pacing.
+        allowed, reason = regular_market_session(datetime.now(IST))
+        if not allowed:
+            print(reason)
+            return 0
+        try:
+            response = requests.post(
+                f"https://api.telegram.org/bot{token}/sendMessage",
+                json={"chat_id": chat, "text": message,
+                      "link_preview_options": {"is_disabled": True}}, timeout=20,
+            )
+            if response.status_code != 200 or response.json().get("ok") is not True:
+                print(f"Telegram rejected {label} (HTTP {response.status_code}). Check the bot and chat setup.")
+                return 1
+        except (requests.RequestException, ValueError):
+            print(f"Telegram delivery of {label} could not be confirmed. Check the next run before retrying.")
             return 1
-    except (requests.RequestException, ValueError):
-        # Request errors contain the URL and token. Never print the raw exception.
-        print("Telegram delivery could not be confirmed. Check the next workflow run before retrying.")
-        return 1
-    sent.update(dict.fromkeys(keys, now.isoformat()))
-    _write_json(STATE_PATH, {"sent": sent})
-    print(f"Telegram confirmed delivery of {len(selected)} new F&O signals.")
+        sent.update(dict.fromkeys(message_keys, datetime.now(IST).isoformat()))
+        _write_json(STATE_PATH, {"sent": sent})
+        print(f"Telegram confirmed delivery of {label}.")
     return 0
 
 

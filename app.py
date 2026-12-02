@@ -60,7 +60,7 @@ from options_plan import (
 from remote_sync import sync_from_github
 from research_ui import render_research_tab, render_stock_tab
 from scanner import filter_results, scan_universe
-from signal_rating import signal_grade as _signal_grade, signal_score as _signal_score
+from signal_rating import automatic_top_five, review_breakouts, signal_grade as _signal_grade, signal_score as _signal_score
 
 ROOT_DIR = Path(__file__).resolve().parent
 LOGO_PATH = ROOT_DIR / "assets" / "tag_trade_and_grow.png"
@@ -1871,19 +1871,7 @@ def render_watchlist_tab() -> None:
         if hist is None or hist.empty:
             st.info("No breakout signals recorded for this day.")
         else:
-            h = hist.copy()
-            h["breakout_pct"] = pd.to_numeric(h["breakout_pct"], errors="coerce")
-            vol = pd.to_numeric(h["volume_ratio"], errors="coerce") if "volume_ratio" in h.columns else None
-            h["_score"] = h["breakout_pct"].abs() * (vol.fillna(1.0) if vol is not None else 1.0)
-            keys = [k for k in ("symbol", "timeframe", "direction", "bar_time") if k in h.columns]
-            if "scanned_at" in h.columns:
-                h = h.sort_values("scanned_at").drop_duplicates(subset=keys, keep="last")
-            # one slot per stock: keep each symbol's best-scoring signal
-            top5 = (
-                h.sort_values("_score", ascending=False)
-                .drop_duplicates(subset=["symbol"], keep="first")
-                .head(5)
-            )
+            top5 = automatic_top_five(hist)
             st.dataframe(
                 _review_table(top5, "breakout"),
                 hide_index=True,
@@ -2066,15 +2054,7 @@ def render_daily_review_tab() -> None:
     sections: list[tuple[str, pd.DataFrame, str]] = []
 
     if bdf is not None and not bdf.empty:
-        b = bdf.copy()
-        b["breakout_pct"] = pd.to_numeric(b["breakout_pct"], errors="coerce")
-        vol = pd.to_numeric(b["volume_ratio"], errors="coerce") if "volume_ratio" in b.columns else 1.0
-        b["_score"] = b["breakout_pct"].abs() * pd.Series(vol, index=b.index).fillna(1.0)
-        if "scanned_at" in b.columns:
-            # latest run per signal; bar_time in the key keeps each day's
-            # distinct signals when reviewing a multi-day range
-            keys = [k for k in ("symbol", "timeframe", "direction", "bar_time") if k in b.columns]
-            b = b.sort_values("scanned_at").drop_duplicates(subset=keys, keep="last")
+        b = review_breakouts(bdf)
         for tf in [t for t in TIMEFRAME_ORDER if t in set(b["timeframe"])]:
             for direction, icon in (("bullish", "🟢"), ("bearish", "🔴")):
                 sub = b[(b["timeframe"] == tf) & (b["direction"].astype(str).str.lower() == direction)]

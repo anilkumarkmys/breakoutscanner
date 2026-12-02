@@ -3,6 +3,7 @@
 import json
 import tempfile
 import unittest
+from contextlib import ExitStack
 from datetime import datetime
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -30,6 +31,68 @@ class TelegramTests(unittest.TestCase):
         fetch = patch.object(alerts, "fetch_option_chain", return_value=None)
         self.fetch = fetch.start()
         self.addCleanup(fetch.stop)
+        history = patch.object(alerts, "load_history", return_value=None)
+        history.start()
+        self.addCleanup(history.stop)
+        pacing = patch.object(alerts.time_module, "sleep")
+        pacing.start()
+        self.addCleanup(pacing.stop)
+
+    def run_with_history(self, frame, history, sent=None, responses=None):
+        snapshots = []
+        response = Mock(status_code=200)
+        response.json.return_value = {"ok": True}
+        with ExitStack() as stack:
+            stack.enter_context(patch.dict("os.environ", {"TELEGRAM_BOT_TOKEN": "test-token", "TELEGRAM_CHAT_ID": "test-chat"}))
+            stack.enter_context(patch.object(alerts, "regular_market_session", return_value=(True, "ok")))
+            stack.enter_context(patch.object(alerts, "load_scan_results", return_value=(frame, {"scanned_at": self.now.isoformat()})))
+            stack.enter_context(patch.object(alerts, "_read_json", return_value={"sent": sent or {}}))
+            stack.enter_context(patch.object(alerts, "load_history", side_effect=lambda kind, day: history if kind == "breakout" else None))
+            stack.enter_context(patch.object(alerts, "fno_symbol_set", return_value=frozenset(signals().symbol)))
+            stack.enter_context(patch.object(alerts, "_write_json", side_effect=lambda path, state: snapshots.append(json.loads(json.dumps(state)))))
+            clock = stack.enter_context(patch.object(alerts, "datetime"))
+            clock.now.return_value = self.now
+            post = stack.enter_context(patch.object(alerts.requests, "post", side_effect=responses or [response] * 3))
+            status = alerts.notify()
+            texts = [call.kwargs["json"]["text"] for call in post.call_args_list]
+        return status, texts, snapshots
+
+    def test_top_five_and_review_send_even_without_new_fno_signals(self):
+        history = signals().assign(scanned_at=self.now.isoformat())
+        status, texts, snapshots = self.run_with_history(pd.DataFrame(), history)
+        self.assertEqual(status, 0)
+        self.assertEqual(len(texts), 2)
+        self.assertIn("automatic Top 5", texts[0])
+        self.assertIn("Daily Review", texts[1])
+        self.assertIn("Recorded breakout signals 7", texts[1])
+        self.assertEqual(len(snapshots[-1]["sent"]), 2)
+        # The next identical scan must stay silent even when its scan clock changed.
+        later_history = history.assign(scanned_at=self.now.replace(minute=45).isoformat())
+        status, repeated, _ = self.run_with_history(pd.DataFrame(), later_history, snapshots[-1]["sent"])
+        self.assertEqual(status, 0)
+        self.assertEqual(repeated, [])
+
+    def test_partial_batch_delivery_preserves_only_confirmed_message_keys(self):
+        success = Mock(status_code=200)
+        success.json.return_value = {"ok": True}
+        failure = Mock(status_code=403)
+        history = signals().assign(scanned_at=self.now.isoformat())
+        status, texts, snapshots = self.run_with_history(signals(), history, responses=[success, failure])
+        self.assertEqual(status, 1)
+        self.assertEqual(len(texts), 2)
+        self.assertEqual(len(snapshots), 1)
+        self.assertEqual(len(snapshots[0]["sent"]), 10)
+
+    def test_watchlist_has_one_best_signal_per_stock_and_today_uses_ist(self):
+        frame = signals().assign(scanned_at="2026-12-01T20:00:00Z")
+        with patch.object(alerts, "load_history", return_value=frame):
+            history = alerts._today_history("breakout", self.now)
+        top = alerts.automatic_top_five(history)
+        self.assertEqual(top.symbol.tolist(), ["AAA", "BBB", "CCC", "DDD", "EEE"])
+        self.assertEqual(top.iloc[0].timeframe, "1D")
+        self.assertEqual(len(top.symbol.unique()), 5)
+        with patch.object(alerts, "load_history", return_value=frame.assign(scanned_at="2026-12-01T18:00:00Z")):
+            self.assertTrue(alerts._today_history("breakout", self.now).empty)
 
     def test_digest_includes_exact_contract_and_premium_labels(self):
         plan = alerts.OptionPlan(
