@@ -16,6 +16,8 @@ data_cache/*
 !data_cache/cpr_scan_info.csv
 !data_cache/cpr_scan_meta.json
 !data_cache/history/
+!data_cache/telegram_alert_state.json
+!data_cache/alert_calendar.json
 
 # IDE / OS
 .idea/

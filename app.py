@@ -60,6 +60,7 @@ from options_plan import (
 from remote_sync import sync_from_github
 from research_ui import render_research_tab, render_stock_tab
 from scanner import filter_results, scan_universe
+from signal_rating import signal_grade as _signal_grade, signal_score as _signal_score
 
 ROOT_DIR = Path(__file__).resolve().parent
 LOGO_PATH = ROOT_DIR / "assets" / "tag_trade_and_grow.png"
@@ -811,27 +812,6 @@ def _render_confluence(df: pd.DataFrame) -> None:
         "Same-direction breakouts on multiple timeframes in the current scan — "
         "alignment across horizons, worth reviewing first."
     )
-
-
-def _signal_score(row: pd.Series) -> float:
-    """Signal strength: |break %| × volume ratio, boosted 1.25× each for a
-    52-week-high break and a strict-mode pass."""
-    bp = pd.to_numeric(row.get("breakout_pct"), errors="coerce")
-    vol = pd.to_numeric(row.get("volume_ratio"), errors="coerce")
-    score = (abs(float(bp)) if pd.notna(bp) else 0.0) * (float(vol) if pd.notna(vol) else 1.0)
-    if _parse_bool_value(row.get("is_52w_high", False)):
-        score *= 1.25
-    if str(row.get("mode", "")).lower() == "strict":
-        score *= 1.25
-    return score
-
-
-def _signal_grade(row: pd.Series) -> str:
-    score = _signal_score(row)
-    for grade, cut in (("A+", 20.0), ("A", 8.0), ("B", 3.0)):
-        if score >= cut:
-            return grade
-    return "C"
 
 
 def _render_fno_plan(df: pd.DataFrame, key: str) -> None:

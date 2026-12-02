@@ -34,15 +34,26 @@ jobs:
         run: pip install -r requirements.txt
 
       - name: Run breakout + CPR scans
+        id: scan
         run: python run_ci_scan.py --max "${{ github.event.inputs.max_symbols || '500' }}"
 
+      - name: Notify private Telegram chat of new F&O signals
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: python telegram_alerts.py
+
       - name: Commit results and history
+        if: always() && steps.scan.outcome == 'success'
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add data_cache/scan_results.csv data_cache/scan_info.csv data_cache/scan_meta.json \
                   data_cache/cpr_scan_results.csv data_cache/cpr_scan_info.csv data_cache/cpr_scan_meta.json \
                   data_cache/history
+          for state in data_cache/telegram_alert_state.json data_cache/alert_calendar.json; do
+            if [ -f "$state" ]; then git add "$state"; fi
+          done
           if git diff --cached --quiet; then
             echo "No changes to commit"
           else

@@ -131,6 +131,41 @@ Each commit also triggers a Streamlit Cloud redeploy, so the hosted app refreshe
 
 ## Configuration
 
+### Private Telegram alerts
+
+Scheduled scans can send the **top five new F&O breakout signals** to your private bot chat.
+Messages include the grade, signal direction, timeframe, scan time in IST, and underlying
+stock entry/TP1/TP2/TP3/SL levels. Use the app's F&O Plan for contract and option-premium details.
+
+Create your bot with [@BotFather](https://t.me/BotFather), then run locally:
+
+```powershell
+python setup_telegram.py
+```
+
+The helper asks for the token using a hidden prompt, guides you to press Start in your bot's
+private chat, and saves `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` in this repository's
+GitHub Actions secrets using your authenticated `gh` CLI. No test message is sent.
+You can also set these two secrets manually under Settings → Secrets and variables → Actions.
+Avoid putting the token in code, screenshots, URLs shared with others, or public issues.
+
+Alerts are sent only during the regular NSE session, 09:15–15:30 IST on weekdays,
+with holidays checked against NSE's trading calendar. The 15:45 post-close scan still
+saves results and skips notifications. Delayed scans are checked again immediately
+before posting. Signal freshness is limited to 90 minutes from the saved scan timestamp.
+
+Only F&O members are eligible. The strongest signal represents a stock in each digest.
+The same stock and direction is suppressed for the rest of that day, and the same
+timeframe/bar signal is suppressed across subsequent runs. The committed ledger contains
+only keyed hashes and timestamps. Telegram credentials and recipient identifiers stay
+in GitHub secrets. Empty scans and runs with no new signals stay silent.
+Confirmed delivery updates the ledger. If a delivery response is lost or the ledger commit
+fails after Telegram accepts a message, a later retry can repeat it. Telegram sendMessage
+does not support a client idempotency key.
+
+Alerts follow the scheduled scanner cadence. Manual website scans currently do not send alerts.
+Saved Messages requires Telegram user-account access. This integration uses a private bot chat.
+
 | Setting | Default | Description |
 |---------|---------|-------------|
 | Lookback (N) | 20 bars | Donchian window |
