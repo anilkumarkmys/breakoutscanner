@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import hmac
 import json
@@ -16,7 +17,7 @@ from curl_cffi import requests as nse_requests
 
 from config import DATA_DIR
 from fno_loader import fno_symbol_set
-from options_plan import build_plan
+from options_plan import OptionPlan, build_plan, fetch_option_chain
 from results_store import load_scan_results
 from signal_rating import signal_grade, signal_score
 
@@ -114,18 +115,53 @@ def pick_new_signals(
     return pd.DataFrame(selected), keys
 
 
-def digest(frame: pd.DataFrame, scanned_at: datetime) -> str:
+def option_plans(frame: pd.DataFrame) -> dict[str, tuple[OptionPlan, str]]:
+    """Fetch each selected stock's nearest-expiry ATM contract once per digest."""
+    def price(row):
+        chain = fetch_option_chain(str(row.symbol), timeout=5, expiries_to_fetch=1)
+        plan = build_plan(str(row.symbol), str(row.direction), float(row.close), float(row.level), chain)
+        timestamp = str((chain or {}).get("records", {}).get("timestamp") or "unavailable")
+        return str(row.symbol), (plan, timestamp)
+
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        return dict(pool.map(price, [row for _, row in frame.iterrows()]))
+
+
+def digest(
+    frame: pd.DataFrame, scanned_at: datetime,
+    plans: dict[str, tuple[OptionPlan, str]] | None = None,
+) -> str:
     lines = ["TAG Breakout Scanner · New F&O signals", scanned_at.strftime("Scan %d %b %Y, %I:%M %p IST")]
     for _, row in frame.iterrows():
-        plan = build_plan(str(row.symbol), str(row.direction), float(row.close), float(row.level))
+        contract_data = (plans or {}).get(str(row.symbol))
+        if contract_data is None:
+            contract_data = (
+                build_plan(str(row.symbol), str(row.direction), float(row.close), float(row.level)),
+                "unavailable",
+            )
+        plan, timestamp = contract_data
+        if plan.live:
+            contract = f"Option {plan.strike:g} {plan.opt_type} · Expiry {plan.expiry}"
+            premium = f"Option LTP / entry ₹{plan.option_ltp:,.2f}" if plan.option_ltp and plan.option_ltp > 0 else "Option LTP / entry unavailable"
+            if plan.prem_tps is not None and plan.prem_sl is not None:
+                premium += (
+                    f"\nModel premium TP1 ₹{plan.prem_tps[0]:,.2f} / TP2 ₹{plan.prem_tps[1]:,.2f} / TP3 ₹{plan.prem_tps[2]:,.2f}"
+                    f"\nModel premium SL ₹{plan.prem_sl:,.2f}"
+                )
+            else:
+                premium += "\nPremium targets unavailable"
+            premium += f"\nNSE chain as of {timestamp} IST"
+        else:
+            contract = f"ATM strike estimate {plan.strike:g} {plan.opt_type} · Expiry {plan.expiry}"
+            premium = "NSE chain unavailable · option premium unavailable"
         lines.append(
             f"\n{row.symbol} · Grade {signal_grade(row)} · {row.direction.upper()} · {row.timeframe}\n"
-            f"Bar {row.bar_time} · {plan.opt_type} direction\n"
+            f"Bar {row.bar_time}\n{contract}\n{premium}\n"
             f"Break {float(row.breakout_pct):+.2f}% · Volume {float(row.volume_ratio):.2f}x\n"
             f"Stock entry ₹{plan.entry:,.2f} · SL ₹{plan.sl:,.2f}\n"
             f"Stock TP1 ₹{plan.tps[0]:,.2f} / TP2 ₹{plan.tps[1]:,.2f} / TP3 ₹{plan.tps[2]:,.2f}"
         )
-    lines.append("\nResearch signals. Open F&O Plan for contract and premium details.\nhttps://tag-breakoutscanner.streamlit.app/")
+    lines.append("\nResearch signals. Premium targets are model estimates at stock targets, assuming unchanged IV and no time decay.\nhttps://tag-breakoutscanner.streamlit.app/")
     return "\n".join(lines)
 
 
@@ -161,7 +197,9 @@ def notify() -> int:
     if selected.empty:
         print("No new eligible F&O signals. No alert sent.")
         return 0
-    # Recheck after any slow universe fetch so a delayed job cannot post after close.
+    plans = option_plans(selected)
+    message = digest(selected, stamp.tz_convert(IST).to_pydatetime(), plans)
+    # Recheck after slow chain/universe fetches so a delayed job cannot post after close.
     allowed, reason = regular_market_session(datetime.now(IST))
     if not allowed:
         print(reason)
@@ -169,7 +207,7 @@ def notify() -> int:
     try:
         response = requests.post(
             f"https://api.telegram.org/bot{token}/sendMessage",
-            json={"chat_id": chat, "text": digest(selected, stamp.tz_convert(IST).to_pydatetime()),
+            json={"chat_id": chat, "text": message,
                   "link_preview_options": {"is_disabled": True}},
             timeout=20,
         )

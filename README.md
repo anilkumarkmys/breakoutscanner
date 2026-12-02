@@ -134,8 +134,11 @@ Each commit also triggers a Streamlit Cloud redeploy, so the hosted app refreshe
 ### Private Telegram alerts
 
 Scheduled scans can send the **top five new F&O breakout signals** to your private bot chat.
-Messages include the grade, signal direction, timeframe, scan time in IST, and underlying
-stock entry/TP1/TP2/TP3/SL levels. Use the app's F&O Plan for contract and option-premium details.
+Messages include the grade, direction, timeframe, scan time in IST, ATM option strike,
+CE/PE and nearest expiry. When NSE is reachable they also include the option LTP,
+chain timestamp, and model premium TP1/TP2/TP3/SL, alongside clearly labelled stock levels.
+Premium targets use the existing option-plan repricing model with unchanged IV and no time decay.
+If NSE is unavailable, strike and expiry are labelled estimates and premiums stay unavailable.
 
 Create your bot with [@BotFather](https://t.me/BotFather), then run locally:
 

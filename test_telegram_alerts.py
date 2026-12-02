@@ -27,6 +27,33 @@ def signals():
 class TelegramTests(unittest.TestCase):
     def setUp(self):
         self.now = datetime(2026, 12, 2, 10, 30, tzinfo=alerts.IST)
+        fetch = patch.object(alerts, "fetch_option_chain", return_value=None)
+        self.fetch = fetch.start()
+        self.addCleanup(fetch.stop)
+
+    def test_digest_includes_exact_contract_and_premium_labels(self):
+        plan = alerts.OptionPlan(
+            symbol="AAA", direction="bullish", opt_type="CE", strike=105,
+            expiry="29-Dec-2026", option_ltp=4.5, entry=105, sl=99.5,
+            tps=(110.5, 116, 121.5), live=True, prem_tps=(7.5, 11, 15), prem_sl=2,
+        )
+        message = alerts.digest(signals().head(1), self.now, {"AAA": (plan, "02-Dec-2026 10:25:00")})
+        self.assertIn("Option 105 CE · Expiry 29-Dec-2026", message)
+        self.assertIn("Option LTP / entry ₹4.50", message)
+        self.assertIn("Model premium TP1 ₹7.50", message)
+        self.assertIn("Model premium SL ₹2.00", message)
+        self.assertIn("NSE chain as of 02-Dec-2026 10:25:00 IST", message)
+        picks, _ = alerts.pick_new_signals(signals(), frozenset(signals().symbol), {}, "t", "c", self.now)
+        five_contracts = {symbol: (plan, "02-Dec-2026 10:25:00") for symbol in picks.symbol}
+        self.assertLessEqual(len(alerts.digest(picks, self.now, five_contracts)), 4096)
+
+    def test_unavailable_chain_is_explicit_and_digest_fits_telegram(self):
+        picks, _ = alerts.pick_new_signals(signals(), frozenset(signals().symbol), {}, "t", "c", self.now)
+        message = alerts.digest(picks, self.now, alerts.option_plans(picks))
+        self.assertIn("ATM strike estimate", message)
+        self.assertIn("option premium unavailable", message)
+        self.assertNotIn("Option LTP / entry ₹", message)
+        self.assertLessEqual(len(message), 4096)
 
     def test_top_five_unique_fno_stocks_and_deduplication(self):
         frame = signals()
