@@ -25,6 +25,7 @@ _STATIC_FILES = (
     "cpr_scan_results.csv",
     "cpr_scan_info.csv",
     "cpr_scan_meta.json",
+    "telegram_alert_state.json",
 )
 _IST = ZoneInfo("Asia/Kolkata")
 

@@ -120,12 +120,25 @@ python run_scanner.py scan --max 500 -t 1D --csv breakouts.csv
 
 ## Scheduled scans (GitHub Actions)
 
-A workflow ([.github/workflows/scan.yml](.github/workflows/scan.yml)) runs `run_ci_scan.py` on NSE market days — hourly from 10:15 to 15:15 IST plus a post-close scan at 15:45 IST — and commits the results:
+A workflow ([.github/workflows/scan.yml](.github/workflows/scan.yml)) runs `run_ci_scan.py` on NSE market days — every 30 minutes from 09:37 to 15:07 IST plus a post-close scan at 15:45 IST — and commits the results. GitHub cron delivery can be late. The actual IST window and NSE holiday calendar are checked before scheduled scanning, and delayed overnight triggers are skipped. Intraday scans completed less than 20 minutes ago suppress duplicate scheduled work.
 
 - `data_cache/scan_results.csv` / `cpr_scan_results.csv` — latest snapshot the app loads on start
 - `data_cache/history/<kind>_YYYY-MM-DD.csv` — dated history that powers the **📅 Daily Review** tab
 
 Each commit also triggers a Streamlit Cloud redeploy, so the hosted app refreshes itself with every scheduled scan. Run it manually from the Actions tab (`workflow_dispatch`) with a custom symbol count.
+
+The separate **Scanner website and Telegram health** workflow runs daily at 09:10, 11:10,
+13:10 and 15:10 IST. It opens the public page in Chromium, checks the embedded app header
+and tabs, and uses the normal wake-up control when available. During a verified market
+session it detects scans older than 75 minutes and missing daily Telegram delivery receipts.
+It dispatches a recovery scan when needed and no scan is already queued or running.
+An operational Telegram warning reports unresolved health problems during market hours.
+Recovery dispatch is reported as pending until a subsequent check confirms fresh results.
+GitHub scheduling and Streamlit availability remain external dependencies.
+
+Each website tab shows the latest confirmed Telegram delivery time and a warning when
+scan data is overdue during the session. Scanner signals and premium plans are research
+outputs; broker order placement is not configured in this repository.
 
 ---
 

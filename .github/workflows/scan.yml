@@ -3,7 +3,7 @@ name: Scheduled market scan
 on:
   schedule:
     # Cron is UTC; IST = UTC+5:30. Mon-Fri only.
-    - cron: "45 4-9 * * 1-5" # 10:15-15:15 IST, hourly during market hours
+    - cron: "7,37 4-9 * * 1-5" # 09:37–15:07 IST, every 30 min; delayed runs are time-gated
     - cron: "15 10 * * 1-5" # 15:45 IST, post-close scan
   workflow_dispatch:
     inputs:
@@ -33,11 +33,20 @@ jobs:
       - name: Install dependencies
         run: pip install -r requirements.txt
 
+      - name: Verify actual IST scan window and trading day
+        id: guard
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          SCHEDULE: ${{ github.event.schedule }}
+        run: python scan_guard.py
+
       - name: Run breakout + CPR scans
         id: scan
+        if: steps.guard.outputs.run == 'true'
         run: python run_ci_scan.py --max "${{ github.event.inputs.max_symbols || '500' }}"
 
       - name: Send F&O signals, automatic Top 5 and Daily Review to Telegram
+        if: steps.scan.outcome == 'success'
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}

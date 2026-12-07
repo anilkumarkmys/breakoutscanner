@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import json
 import time as _time_mod
 from datetime import datetime, time as dtime, timedelta
 from pathlib import Path
@@ -770,7 +771,21 @@ def _tab_refresh_status() -> None:
     checked = st.session_state.get("_last_check_display")
     if checked:
         bits.append(f"last checked {checked} IST")
+    try:
+        ledger = json.loads((ROOT_DIR / "data_cache" / "telegram_alert_state.json").read_text(encoding="utf-8"))
+        delivered = max(ledger.get("sent", {}).values(), default=None)
+        if delivered:
+            bits.append(f"Telegram confirmed {format_scanned_at(delivered)}")
+    except (OSError, ValueError, TypeError):
+        pass
     st.caption(" · ".join(bits))
+    try:
+        stamp = datetime.fromisoformat(str(meta.get("scanned_at")))
+        stamp = stamp.replace(tzinfo=_IST) if stamp.tzinfo is None else stamp.astimezone(_IST)
+        if open_now and now.time() >= dtime(10, 30) and (now - stamp).total_seconds() > 75 * 60:
+            st.warning("Scan data is overdue. Waiting for new scheduled results; check Actions or use Force Refresh Scan.")
+    except (ValueError, TypeError):
+        pass
 
 
 def _fno_symbols() -> frozenset[str]:

@@ -46,6 +46,14 @@ def regular_market_session(now: datetime) -> tuple[bool, str]:
     now = now.astimezone(IST)
     if now.weekday() >= 5 or not time(9, 15) <= now.time() < time(15, 30):
         return False, "Outside the regular NSE session (09:15–15:30 IST, weekdays)."
+    return trading_day(now)
+
+
+def trading_day(now: datetime) -> tuple[bool, str]:
+    """Shared verified trading-day gate for scans and alert delivery."""
+    now = now.astimezone(IST)
+    if now.weekday() >= 5:
+        return False, "Weekend. Scheduled scans paused."
     calendar = _read_json(CALENDAR_PATH)
     refreshed = pd.to_datetime(calendar.get("refreshed_at"), errors="coerce", utc=True)
     stale = pd.isna(refreshed) or pd.Timestamp(now).tz_convert("UTC") - refreshed > pd.Timedelta(days=7)
@@ -67,7 +75,7 @@ def regular_market_session(now: datetime) -> tuple[bool, str]:
             return False, "NSE holiday calendar could not be verified. Alerts paused."
     if now.date().isoformat() in calendar.get("holidays", []):
         return False, "NSE trading holiday. Alerts paused."
-    return True, "Regular NSE session."
+    return True, "NSE trading day."
 
 
 def _key(value: str, token: str, chat: str) -> str:
