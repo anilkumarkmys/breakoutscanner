@@ -122,6 +122,9 @@ def main() -> int:
         report["last_telegram_delivery"] = max(ledger.get("sent", {}).values(), default=None)
         market_open, reason = regular_market_session(now)
         report["market"] = reason
+        if (not market_open and now.weekday() < 5 and time(9, 15) <= now.time() < time(15, 30)
+                and "calendar" in reason.lower()):
+            report["issues"].append(reason)
         issues = freshness_issues(now, meta, ledger, market_open)
         report["issues"].extend(issues)
         if args.recover and market_open and issues and token:
