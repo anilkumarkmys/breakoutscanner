@@ -1,0 +1,10 @@
+symbol,timeframe,direction,mode,close,level,breakout_pct,volume_ratio,prior_high,prior_low,bar_time,lookback,is_52w_high,strong_close,scanned_at
+INOXWIND,1D,bullish,standard,55.47,54.37,2.02,4.63,54.37,47.67,2026-12-28,20,False,True,2026-12-28T11:24:41+05:30
+YESBANK,1D,bullish,standard,21.01,20.24,3.8,4.44,20.24,17.04,2026-12-28,20,False,True,2026-12-28T11:24:41+05:30
+MINDACORP,1M,bullish,standard,817.25,769.0,6.27,1.86,769.0,443.29,2026-12-31,20,False,True,2026-12-28T11:24:41+05:30
+DATAPATTNS,1M,bullish,standard,5199.0,5000.0,3.98,1.52,5000.0,1385.07,2026-12-31,20,False,True,2026-12-28T11:24:41+05:30
+GLENMARK,1M,bullish,standard,3282.5,2847.0,15.3,1.48,2847.0,1331.41,2026-12-31,20,False,True,2026-12-28T11:24:41+05:30
+PRIVISCL,1M,bullish,standard,4128.3,3768.94,9.53,1.32,3768.94,1491.44,2026-12-31,20,False,True,2026-12-28T11:24:41+05:30
+PIIND,1M,bearish,standard,1287.5,1568.4,-17.91,2.93,4296.89,1568.4,2026-12-31,20,False,True,2026-12-28T11:24:41+05:30
+PATANJALI,1M,bearish,standard,297.0,325.02,-8.62,2.39,658.67,325.02,2026-12-31,20,False,True,2026-12-28T11:24:41+05:30
+IOB,1M,bearish,standard,27.92,28.32,-1.41,1.43,42.8,28.32,2026-12-31,20,False,True,2026-12-28T11:24:41+05:30
